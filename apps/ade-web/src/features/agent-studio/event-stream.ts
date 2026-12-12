@@ -7,12 +7,13 @@ const RUN_EVENT_TYPES = [
   "run.accepted", "run.started", "run.recovered", "run.cancel_requested", "run.completed", "run.failed", "run.cancelled", "run.paused", "run.retry_requested",
   "attempt.started", "retry.scheduled", "context.built", "model.request.started", "model.response.completed",
   "model.request.failed", "model.request.cancelled", "model.protocol_repaired", "tool.call.requested",
-  "tool.call.completed", "message.committed", "summary.committed",
+  "tool.call.completed", "message.committed", "summary.committed", "memory.delivery.queued",
 ] as const;
 
 export function parseRunEvent(value: string): RunEvent {
   const parsed = JSON.parse(value) as RunEvent;
-  if (!parsed || typeof parsed !== "object" || typeof parsed.id !== "string" || typeof parsed.type !== "string") {
+  if (!parsed || typeof parsed.id !== "string" || typeof parsed.type !== "string"
+    || typeof parsed.run_id !== "string" || !Number.isInteger(parsed.sequence)) {
     throw new Error("Agent Studio run event payload is invalid.");
   }
   return parsed;
@@ -30,7 +31,6 @@ export function openRunEventStream(
         handlers.onEvent(event);
         if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) {
           handlers.onTerminal(event);
-          source.close();
         }
       } catch {
         handlers.onError();

@@ -5,8 +5,11 @@ explicit memory subjects, persistent conversations, and inspectable runs.
 
 - Entry route: `/agent-studio`
 - `api.ts` owns typed browser calls to `/api/v3`.
-- `use-agent-studio.ts` owns URL-backed selection, session lifecycle, event
-  monitoring, cancellation, and state refresh.
+- `use-agent-studio.ts` owns URL-backed selection and action ownership.
+- `use-selected-conversation.ts` owns the transcript, evidence navigation,
+  activity and run-history reads for that selection.
+- `use-run-monitor.ts` reconciles stream hints with current run status and
+  polls through transient failures until saved chat readback succeeds.
 - `agent-studio-view.tsx` presents authored versions, saved conversations,
   summaries, pause/Retry and run evidence.
 - `use-relationship-memory.ts` and `relationship-memory-view.tsx` independently
@@ -26,7 +29,9 @@ Memory errors do not prevent saved chat/run loading and are not empty results.
 Delivery acceptance, retention completion and semantic correctness are distinct.
 The queue remains readable when Hindsight is down. Failed/uncertain delivery Retry
 preserves its original source; paused reply Retry preserves the saved user input
-and performs fresh recall. Both are different from sending a new message.
+and performs fresh recall. Once reply Retry is acknowledged, Studio checks the
+saved reply automatically. If activity, run history or event history remains
+unavailable, **Refresh chat** reloads those reads without retrying the reply.
 
 The current client has no manual fact removal/reset or historical-trial redirect.
 See [ADR 0074](../../../../../docs/adr/0074-relationship-memory-inspection.md).

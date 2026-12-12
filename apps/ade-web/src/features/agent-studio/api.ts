@@ -39,8 +39,8 @@ export function listAgentStudioSessions(includeArchived = false): Promise<ListRe
   return requestJson(listPath("/api/v3/agent-studio/sessions", includeArchived));
 }
 
-export function getAgentStudioSession(conversationId: string): Promise<AgentStudioSession> {
-  return requestJson(`/api/v3/agent-studio/sessions/${encodeURIComponent(conversationId)}`);
+export function getAgentStudioSession(conversationId: string, signal?: AbortSignal): Promise<AgentStudioSession> {
+  return requestJson(`/api/v3/agent-studio/sessions/${encodeURIComponent(conversationId)}`, { signal });
 }
 
 export function createAgentStudioSession(payload: CreateSession): Promise<AgentStudioSession> {
@@ -55,10 +55,10 @@ export function restoreAgentStudioSession(conversationId: string): Promise<Agent
   return requestJson(`/api/v3/agent-studio/sessions/${encodeURIComponent(conversationId)}/restore`, { method: "POST" });
 }
 
-export function getConversationState(conversationId: string, beforeSequence?: number): Promise<ConversationState> {
+export function getConversationState(conversationId: string, beforeSequence?: number, signal?: AbortSignal): Promise<ConversationState> {
   const query = new URLSearchParams({ message_limit: "120" });
   if (beforeSequence) query.set("before_sequence", String(beforeSequence));
-  return requestJson(`/api/v3/agent-studio/sessions/${encodeURIComponent(conversationId)}/state?${query.toString()}`);
+  return requestJson(`/api/v3/agent-studio/sessions/${encodeURIComponent(conversationId)}/state?${query.toString()}`, { signal });
 }
 
 export function listAgentStudioDefinitions(includeArchived = false): Promise<ListResponse<AgentDefinition>> {
@@ -133,16 +133,16 @@ export function acceptTurn(
   return requestJson(`/api/v3/conversations/${encodeURIComponent(conversationId)}/turns`, { method: "POST", body: payload });
 }
 
-export function getRun(runId: string): Promise<Run> {
-  return requestJson(`/api/v3/runs/${encodeURIComponent(runId)}`);
+export function getRun(runId: string, signal?: AbortSignal): Promise<Run> {
+  return requestJson(`/api/v3/runs/${encodeURIComponent(runId)}`, { signal });
 }
 
-export function listConversationRuns(conversationId: string): Promise<ListResponse<Run>> {
-  return requestJson(`/api/v3/conversations/${encodeURIComponent(conversationId)}/runs`);
+export function listConversationRuns(conversationId: string, signal?: AbortSignal): Promise<ListResponse<Run>> {
+  return requestJson(`/api/v3/conversations/${encodeURIComponent(conversationId)}/runs`, { signal });
 }
 
-export function listConversationActivity(conversationId: string): Promise<{ items: TurnActivity[] }> {
-  return requestJson(`/api/v3/conversations/${encodeURIComponent(conversationId)}/activity`);
+export function listConversationActivity(conversationId: string, signal?: AbortSignal): Promise<{ items: TurnActivity[] }> {
+  return requestJson(`/api/v3/conversations/${encodeURIComponent(conversationId)}/activity`, { signal });
 }
 
 export function cancelRun(runId: string): Promise<Run> {
@@ -155,8 +155,8 @@ export function retryRun(runId: string, expectedAttemptCount: number, idempotenc
   });
 }
 
-export function getRunEventLog(runId: string): Promise<ListResponse<RunEvent>> {
-  return requestJson(`/api/v3/runs/${encodeURIComponent(runId)}/event-log`);
+export function getRunEventLog(runId: string, limit: number, afterSequence: number, signal?: AbortSignal): Promise<ListResponse<RunEvent>> {
+  return requestJson(`/api/v3/runs/${encodeURIComponent(runId)}/event-log?limit=${limit}&after_sequence=${afterSequence}`, { signal });
 }
 
 export function runEventsUrl(runId: string): string {

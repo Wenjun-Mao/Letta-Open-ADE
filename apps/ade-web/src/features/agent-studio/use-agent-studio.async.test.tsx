@@ -267,7 +267,7 @@ describe("Agent Studio async ownership", () => {
     expect(vi.getTimerCount()).toBe(3); // Independent Memory polling remains active.
   });
 
-  it("deduplicates terminal fetches and allows a later retry after a fetch failure", async () => {
+  it("deduplicates terminal checks and reads retained events after status recovers", async () => {
     const result = deferred<Run>();
     api.getAgentStudioSession.mockImplementation(async (id: string) => session(id, run("running")));
     api.getRun.mockReturnValueOnce(result.promise);
@@ -275,13 +275,15 @@ describe("Agent Studio async ownership", () => {
     const handlers = streams.calls[0].handlers;
     await act(async () => { handlers.onTerminal(terminalEvent); handlers.onTerminal(terminalEvent); });
     expect(api.getRun).toHaveBeenCalledTimes(1);
-    expect(api.getRunEventLog).toHaveBeenCalledTimes(1);
+    expect(api.getRunEventLog).not.toHaveBeenCalled();
     await act(async () => { result.reject(new Error("terminal read failed")); });
-    expect(controller.error).toBe("terminal read failed");
+    expect(controller.streamWarning).toContain("terminal read failed");
     await act(async () => { handlers.onTerminal(terminalEvent); });
     await flush();
     expect(api.getRun).toHaveBeenCalledTimes(2);
+    expect(api.getRunEventLog).toHaveBeenCalledTimes(1);
     expect(controller.run?.status).toBe("succeeded");
+    expect(controller.streamWarning).toBe("");
   });
 
   it("rejects an old poll and stream after A to B to A, even for the same run ID", async () => {
@@ -320,18 +322,20 @@ describe("Agent Studio async ownership", () => {
     expect(controller.run).toBeNull();
   });
 
-  it("keeps cancellation in the controller and disposes polling and streaming on unmount", async () => {
+  it("settles cancellation readback, closes the stream, and disposes remaining timers on unmount", async () => {
     vi.useFakeTimers();
     api.getAgentStudioSession.mockImplementation(async (id: string) => session(id, run("running")));
     api.cancelRun.mockResolvedValue(run("cancelled"));
     await render();
+    const closeCount = streams.close.mock.calls.length;
     await act(async () => { await controller.cancelActiveRun(); });
     expect(controller.run?.status).toBe("cancelled");
     expect(api.cancelRun).toHaveBeenCalledWith("run-A");
-    const closed = streams.close.mock.calls.length;
+    expect(streams.close).toHaveBeenCalledTimes(closeCount + 1);
+    expect(api.getAgentStudioSession).toHaveBeenCalledTimes(2);
     const old = streams.calls[0].handlers;
     await act(async () => { root.render(<></>); });
-    expect(streams.close).toHaveBeenCalledTimes(closed + 1);
+    expect(streams.close).toHaveBeenCalledTimes(closeCount + 1);
     expect(vi.getTimerCount()).toBe(0);
     await act(async () => { old.onTerminal(terminalEvent); await vi.advanceTimersByTimeAsync(3000); });
     expect(api.getRun).not.toHaveBeenCalled();
@@ -389,7 +393,7 @@ describe("Agent Studio async ownership", () => {
     expect(api.retryRun.mock.calls[0]).toEqual(api.retryRun.mock.calls[1]);
     expect(api.retryRun.mock.calls[1].slice(0, 2)).toEqual(["run-A", 1]);
     expect(streams.calls).toHaveLength(1);
-    expect(api.getRun).toHaveBeenCalledWith("run-A");
+    expect(api.getRun).toHaveBeenCalledWith("run-A", expect.any(AbortSignal));
     expect(api.acceptTurn).not.toHaveBeenCalled();
   });
 
@@ -413,6 +417,7 @@ describe("Agent Studio async ownership", () => {
     await act(async () => { await controller.sendMessage(); });
     expect(api.acceptTurn.mock.calls[0]).toEqual(api.acceptTurn.mock.calls[1]);
     expect(controller.message).toBe("");
-    expect(controller.error).toBe("run read failed");
+    expect(controller.streamWarning).toContain("run read failed");
+    expect(controller.checkingRun).toBe(true);
   });
 });

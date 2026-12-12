@@ -101,10 +101,29 @@ function Conversation({ controller, t }: { controller: Controller; t: Translate 
     return <section className="studio-empty-state"><h2>{t("Ready when you are", "准备好了就开始")}</h2><p>{t("Start a chat on the left. Choose the same person and character for continuity.", "请在左侧开始聊天。下次选择同一人物与角色，就能接着聊。")}</p></section>;
   }
   return <section className="card studio-conversation-card">
-    <div className="studio-conversation-heading"><div><h2>{controller.session.conversation.title}</h2><p>{controller.session.agent_definition.name} · {defaultSubjectLabel(controller.session.memory_subject)}</p></div><div className="toolbar">{archived ? <button className="button muted" disabled={controller.busy} onClick={() => void controller.setSessionArchived(false)}>{t("Restore chat", "恢复聊天")}</button> : <button className="button muted" disabled={controller.busy || controller.activeRun} onClick={() => void controller.setSessionArchived(true)}>{t("Archive chat", "归档聊天")}</button>}{controller.run ? <span className={statusClass(controller.run.status)}>{controller.run.status}</span> : null}</div></div>
+    <div className="studio-conversation-heading">
+      <div>
+        <h2>{controller.session.conversation.title}</h2>
+        <p>{controller.session.agent_definition.name} · {defaultSubjectLabel(controller.session.memory_subject)}</p>
+      </div>
+      <div className="toolbar">
+        <button
+          className="button muted"
+          disabled={controller.busy || (!archived && controller.activeRun)}
+          onClick={() => void controller.setSessionArchived(!archived)}
+        >
+          {archived ? t("Restore chat", "恢复聊天") : t("Archive chat", "归档聊天")}
+        </button>
+        {controller.checkingRun ? (
+          <span role="status" className={statusClass("pending")}>{t("Checking saved reply…", "正在确认已保存的回复…")}</span>
+        ) : controller.run ? (
+          <span className={statusClass(controller.run.status)}>{controller.run.status}</span>
+        ) : null}
+      </div>
+    </div>
     {archived ? <div className="studio-boundary-warning">{t("This conversation is archived. Restore it before sending another turn.", "此对话已归档。请先恢复再发送新轮次。")}</div> : null}
     <div className="studio-message-list" aria-live="polite">{controller.conversation.messages.length ? controller.conversation.messages.map((entry) => {
-      const activity = controller.activity.find((item) => item.run_id === entry.run_id);
+      const activity = controller.activity?.find((item) => item.run_id === entry.run_id);
       const hasReply = controller.conversation?.messages.some((item) => item.role === "assistant" && item.run_id === entry.run_id);
       return <article id={`message-${entry.id}`} className={`studio-message studio-message-${entry.role}${controller.evidenceMessageId === entry.id ? " studio-message-cited" : ""}`} key={entry.id}><header><strong>{entry.role === "user" ? t("User", "用户") : t("Assistant", "助手")}</strong><span>#{entry.sequence} · {date(entry.created_at)}</span></header><p>{entry.content}</p>{activity && (entry.role === "assistant" || !hasReply) ? <TurnActivityView activity={activity} t={t} /> : null}</article>;
     }) : <p className="muted">{t("Saved messages are delivered to Memory asynchronously. Replies do not wait for retention.", "已保存消息会异步投递给 Memory，回复无需等待留存完成。")}</p>}</div>
@@ -112,14 +131,30 @@ function Conversation({ controller, t }: { controller: Controller; t: Translate 
     {controller.evidenceError ? <p role="alert" className="studio-run-error">{controller.evidenceError}</p> : null}
     {controller.evidenceMessageId ? <p><a href={`#message-${controller.evidenceMessageId}`}>{t("Jump to cited original message", "跳转至引用的原始消息")}</a> · <button className="button muted" onClick={() => void controller.returnToLatestMessages()}>{t("Return to latest messages", "返回最新消息")}</button></p> : null}
     <div className="field studio-message-input"><FieldCaption inputId="studio-message">{t("Message", "消息")}</FieldCaption><textarea id="studio-message" aria-labelledby={fieldCaptionId("studio-message")} className="input" rows={4} value={controller.message} disabled={archived || controller.activeRun} onChange={(event) => controller.setMessage(event.target.value)} /></div>
-    <div className="studio-run-controls"><button className="button" disabled={controller.busy || archived || controller.activeRun || !controller.message.trim()} onClick={() => void controller.sendMessage()}>{controller.run?.status === "paused" ? t("Reply paused", "回复已暂停") : controller.activeRun ? t("Sending...", "正在发送...") : t("Send", "发送")}</button>{controller.activeRun ? <button className="button muted" disabled={controller.busy} onClick={() => void controller.cancelActiveRun()}>{t("Cancel", "取消")}</button> : null}</div>
-    {controller.run?.status === "paused" ? <div className="studio-boundary-warning" role="status">
+    <div className="studio-run-controls">
+      <button
+        className="button"
+        disabled={controller.busy || archived || controller.activeRun || !controller.message.trim()}
+        onClick={() => void controller.sendMessage()}
+      >
+        {controller.checkingRun ? t("Checking…", "正在确认…")
+          : controller.run?.status === "paused" ? t("Reply paused", "回复已暂停")
+          : controller.activeRun ? t("Sending...", "正在发送...") : t("Send", "发送")}
+      </button>
+      {controller.activeRun && !controller.checkingRun ? (
+        <button className="button muted" disabled={controller.busy} onClick={() => void controller.cancelActiveRun()}>
+          {t("Cancel", "取消")}
+        </button>
+      ) : null}
+    </div>
+    {!controller.checkingRun && controller.run?.status === "paused" ? <div className="studio-boundary-warning" role="status">
       <p>{t("Memory lookup paused this reply. The input is saved; Retry recalls again for the same message. Cancel keeps the saved input and its delivery.", "Memory 查询失败，回复已暂停。输入已保存；重试会为同一消息重新查询。取消仍保留原消息及其投递。")}</p>
       <button className="button" disabled={controller.busy || archived} onClick={() => void controller.retryPausedRun()}>{t("Retry saved message", "重试已保存消息")}</button>
     </div> : null}
     <details className="studio-technical-details"><summary>{t("Request settings", "请求设置")}</summary><div className="studio-run-controls"><div className="field"><FieldCaption inputId="studio-timeout">{t("Timeout (seconds)", "超时（秒）")}</FieldCaption><input id="studio-timeout" aria-labelledby={fieldCaptionId("studio-timeout")} className="input" type="number" min={5} max={600} value={controller.timeoutSeconds} disabled={controller.activeRun} onChange={(event) => controller.setTimeoutSeconds(Number(event.target.value))} /></div><div className="field"><FieldCaption inputId="studio-retries">{t("Additional retries", "额外重试")}</FieldCaption><input id="studio-retries" aria-labelledby={fieldCaptionId("studio-retries")} className="input" type="number" min={0} max={controller.options?.max_retry_count || 5} value={controller.retryCount} disabled={controller.activeRun} onChange={(event) => controller.setRetryCount(Number(event.target.value))} /></div></div></details>
-    {controller.streamWarning ? <p className="studio-stream-warning">{controller.streamWarning}</p> : null}
-    {controller.run?.error_message ? <p className="studio-run-error"><strong>{controller.run.error_code || t("Run failed", "运行失败")}</strong> {controller.run.error_message}</p> : null}
+    {controller.streamWarning ? <p role="status" className="studio-stream-warning">{controller.streamWarning}</p> : null}
+    {controller.activityUnavailable ? <p role="status">{t("Turn activity unavailable.", "本轮活动暂不可用。")}</p> : null}
+    {!controller.checkingRun && controller.run?.error_message ? <p className="studio-run-error"><strong>{controller.run.error_code || t("Run failed", "运行失败")}</strong> {controller.run.error_message}</p> : null}
   </section>;
 }
 
@@ -151,13 +186,70 @@ function SubjectEvidence({ controller, t }: { controller: Controller; t: Transla
 
 function RunEvidence({ controller, t }: { controller: Controller; t: Translate }) {
   if (!controller.session) return null;
-  return <details className="card studio-evidence-card studio-run-evidence studio-technical-details"><summary>{t("Technical run details", "运行技术详情")}</summary>{controller.conversation?.summary ? <article className="studio-summary"><strong>{t("Summary", "摘要")} v{controller.conversation.summary.version}</strong><p>{controller.conversation.summary.content}</p><small>{t("Source through message", "来源覆盖至消息")} #{controller.conversation.summary.source_boundary.through_sequence} · {t("Run", "运行")} {short(controller.conversation.summary.provenance.run_id)}</small><code>{t("Model", "模型")}: {controller.conversation.summary.provenance.model_key}</code></article> : <p className="muted">{t("No conversation summary has been committed yet.", "尚未提交对话摘要。")}</p>}<div className="studio-run-list"><h3>{t("Run history", "运行历史")}</h3>{controller.runs.length ? controller.runs.map((item) => <div className={controller.run?.id === item.id ? "studio-run-row studio-run-row-active" : "studio-run-row"} key={item.id}><span className={statusClass(item.status)}>{item.status}</span><span>{date(item.created_at)}</span><small>{item.timeout_seconds}s · +{item.retry_count} {t("retries", "重试")}</small></div>) : <p className="muted">{t("No runs yet.", "尚无运行。")}</p>}</div><EventLog events={controller.events} t={t} /></details>;
+  const summary = controller.conversation?.summary;
+  return <details className="card studio-evidence-card studio-run-evidence studio-technical-details">
+    <summary>{t("Technical run details", "运行技术详情")}</summary>
+    {summary ? <article className="studio-summary">
+      <strong>{t("Summary", "摘要")} v{summary.version}</strong>
+      <p>{summary.content}</p>
+      <small>{t("Source through message", "来源覆盖至消息")} #{summary.source_boundary.through_sequence} · {t("Run", "运行")} {short(summary.provenance.run_id)}</small>
+      <code>{t("Model", "模型")}: {summary.provenance.model_key}</code>
+    </article> : <p className="muted">{t("No conversation summary has been committed yet.", "尚未提交对话摘要。")}</p>}
+    <div className="studio-run-list">
+      <h3>{t("Run history", "运行历史")}</h3>
+      {controller.runs?.map((item) => (
+        <div className={controller.run?.id === item.id ? "studio-run-row studio-run-row-active" : "studio-run-row"} key={item.id}>
+          <span className={statusClass(item.status)}>{item.status}</span>
+          <span>{date(item.created_at)}</span>
+          <small>{item.timeout_seconds}s · +{item.retry_count} {t("retries", "重试")}</small>
+        </div>
+      ))}
+      {controller.runs?.length === 0 ? <p className="muted">{t("No runs yet.", "尚无运行。")}</p> : null}
+    </div>
+    <EventLog events={controller.events} unavailable={controller.eventsUnavailable} t={t} />
+  </details>;
 }
 
-function EventLog({ events, t }: { events: RunEvent[]; t: Translate }) {
-  return <div className="studio-event-list"><h3>{t("Normalized events", "标准化事件")}</h3>{events.length ? events.map((event) => <details key={event.id}><summary><span><strong>#{event.sequence}</strong> {event.type}</span><span>{date(event.occurred_at)}</span></summary><pre>{JSON.stringify(event.payload, null, 2)}</pre></details>) : <p className="muted">{t("Events appear here while a run is active and are retained as an operator trace.", "运行期间事件会显示在这里，并保留为运维轨迹。")}</p>}</div>;
+function EventLog({ events, unavailable, t }: { events: RunEvent[]; unavailable: boolean; t: Translate }) {
+  return <div className="studio-event-list">
+    <h3>{t("Normalized events", "标准化事件")}</h3>
+    {events.map((event) => <details key={event.id}>
+      <summary><span><strong>#{event.sequence}</strong> {event.type}</span><span>{date(event.occurred_at)}</span></summary>
+      <pre>{JSON.stringify(event.payload, null, 2)}</pre>
+    </details>)}
+    {!events.length && !unavailable ? (
+      <p className="muted">{t("Events appear here while a run is active and are retained as an operator trace.", "运行期间事件会显示在这里，并保留为运维轨迹。")}</p>
+    ) : null}
+  </div>;
 }
 
 export function AgentStudioView({ controller, t }: { controller: Controller; t: Translate }) {
-  return <div className="agent-studio-root"><header className="studio-page-header"><div><div className="kicker">{t("Chat with a character", "与角色聊天")}</div><h1>{t("Agent Studio", "智能体工作台")}</h1><p>{t("Start a chat, continue with someone you know, or create a new character.", "开始聊天、与熟悉的人接着聊，或创建新角色。")}</p></div></header>{controller.error ? <section className="studio-error" role="alert"><strong>{t("Chat error", "聊天错误")}</strong><span>{controller.error}</span></section> : null}{controller.loading ? <p className="muted">{t("Loading chats...", "正在加载聊天...")}</p> : null}<div className="agent-studio-layout"><Library controller={controller} t={t} /><main className="studio-conversation"><Conversation controller={controller} t={t} /></main><aside className="studio-evidence"><DefinitionEvidence controller={controller} t={t} /><SubjectEvidence controller={controller} t={t} /><RelationshipMemoryView controller={controller} t={t} /><RunEvidence controller={controller} t={t} /></aside></div></div>;
+  return <div className="agent-studio-root">
+    <header className="studio-page-header"><div>
+      <div className="kicker">{t("Chat with a character", "与角色聊天")}</div>
+      <h1>{t("Agent Studio", "智能体工作台")}</h1>
+      <p>{t("Start a chat, continue with someone you know, or create a new character.", "开始聊天、与熟悉的人接着聊，或创建新角色。")}</p>
+    </div></header>
+    {controller.error ? <section className="studio-error" role="alert">
+      <strong>{t("Chat error", "聊天错误")}</strong><span>{controller.error}</span>
+    </section> : null}
+    {controller.loading ? <p className="muted">{t("Loading chats...", "正在加载聊天...")}</p> : null}
+    <div className="agent-studio-layout">
+      <Library controller={controller} t={t} />
+      <main className="studio-conversation">
+        <Conversation controller={controller} t={t} />
+        {controller.historyUnavailable ? <p role="status">{t("Run history unavailable.", "运行历史暂不可用。")}</p> : null}
+        {controller.eventsUnavailable ? <p role="status">{t("Run event history unavailable.", "运行事件历史暂不可用。")}</p> : null}
+        {controller.canRefreshChat ? (
+          <button className="button muted" onClick={() => void controller.refreshChat()}>{t("Refresh chat", "刷新聊天")}</button>
+        ) : null}
+      </main>
+      <aside className="studio-evidence">
+        <DefinitionEvidence controller={controller} t={t} />
+        <SubjectEvidence controller={controller} t={t} />
+        <RelationshipMemoryView controller={controller} t={t} />
+        <RunEvidence controller={controller} t={t} />
+      </aside>
+    </div>
+  </div>;
 }
