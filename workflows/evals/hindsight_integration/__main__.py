@@ -6,9 +6,15 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .casebook import FIXTURES, actor_material, build_lock, load_suite
+from .casebook import (
+    FIXTURES,
+    MANDARIN_CHOICE_SUITE,
+    actor_material,
+    build_lock,
+    load_suite,
+)
 from .models import Observation, Review, RuntimeBinding
-from .offline import dry_run, scripted_runtime
+from .offline import dry_run, mandarin_choice_dry_run, scripted_runtime
 from .records import model_from_json, read_json, write_new
 from .report import write_report
 from .reviews import record_review, review_template
@@ -54,6 +60,7 @@ def parser() -> argparse.ArgumentParser:
     report.add_argument("--run", type=Path, required=True)
     report.add_argument("--out", type=Path, required=True)
     rehearsal = commands.add_parser("dry-run")
+    rehearsal.add_argument("--suite", choices=[MANDARIN_CHOICE_SUITE])
     rehearsal.add_argument("--out", type=Path, required=True)
     return cli
 
@@ -116,7 +123,9 @@ def dispatch(args: argparse.Namespace) -> dict:
                 "report": str(args.out),
             }
         case "dry-run":
-            report = dry_run(args.out)
+            report = (
+                mandarin_choice_dry_run(args.out) if args.suite else dry_run(args.out)
+            )
             return {
                 "mode": report["mode"],
                 "planned_attempts": len(report["attempts"]),

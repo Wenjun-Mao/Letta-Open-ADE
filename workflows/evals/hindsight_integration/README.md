@@ -73,6 +73,29 @@ use authored examples, including a repeated case with differing judgments.
 This tests accounting, not model reliability. The workflow uses no network
 client, credentials or running service. Outputs are ignored by Git.
 
+### Mandarin choice contrast
+
+From the repository root, use a fresh ignored output directory for each run.
+
+```sh
+uv run --offline --no-sync python -m workflows.evals.hindsight_integration dry-run \
+  --suite mandarin-choice-v1 \
+  --out workflows/evals/hindsight_integration/outputs/mandarin-choice-01
+```
+
+The opt-in suite binds the original starter digest, the exact new fixture bytes
+and the ordered controls and contrast `q01-relevant`, `q01-two-options`,
+`q01-unrelated`. It runs both repeats for every case with isolated scripted
+relationship and conversation IDs. The suite is available only through the
+offline rehearsal. The starter validation and default rehearsal retain their
+original fixtures and schedule.
+
+Read `report/report.md` and `report/report.json` in the output directory.
+Each attempt includes an `actor-input.json` projection with only the current
+request, seeded dialogue, language and scope. The capture and assessment records
+contain the authored reply and three separate judgments. See the
+[evaluator note](mandarin-choice-v1.md) for the intended distinctions and limits.
+
 ## Frozen Cases
 
 | Promise | Exact cases | Setup and distinction |

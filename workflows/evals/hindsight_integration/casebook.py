@@ -13,6 +13,8 @@ from .records import digest, model_from_json, read_json
 WORKFLOW_ROOT = Path(__file__).resolve().parent
 FIXTURES = WORKFLOW_ROOT / "fixtures"
 PROJECT_ROOT = WORKFLOW_ROOT.parents[2]
+MANDARIN_CHOICE_SUITE = "mandarin-choice-v1"
+MANDARIN_CHOICE_IDS = ("q01-relevant", "q01-two-options", "q01-unrelated")
 
 
 class Calibration(Record):
@@ -92,7 +94,25 @@ def load_suite(root: Path = FIXTURES) -> dict:
         != persona["content_sha256"]
     ):
         raise ValueError("Persona content/hash mismatch")
-    raw_examples = read_json(_local_file(root, catalog.calibration_file))
+    examples = _load_calibration(
+        read_json(_local_file(root, catalog.calibration_file)), cases
+    )
+    if {cases[item.case_id].family for item in examples.values()} != {
+        case.family for case in cases.values()
+    }:
+        raise ValueError("Calibration examples must cover all five promises")
+    return {
+        "revision": catalog.suite_revision,
+        "sha256": lock["sha256"],
+        "cases": cases,
+        "persona": persona,
+        "calibration": examples,
+    }
+
+
+def _load_calibration(
+    raw_examples: dict, cases: dict[str, Case]
+) -> dict[str, Calibration]:
     if (
         set(raw_examples) != {"status", "examples"}
         or raw_examples["status"] != "authored_not_observed"
@@ -111,16 +131,76 @@ def load_suite(root: Path = FIXTURES) -> dict:
         ):
             raise ValueError("Calibration quote must occur in its authored reply")
         examples[example.example_id] = example
-    if {cases[item.case_id].family for item in examples.values()} != {
-        case.family for case in cases.values()
-    }:
-        raise ValueError("Calibration examples must cover all five promises")
+    return examples
+
+
+def load_mandarin_choice_suite(root: Path = FIXTURES) -> dict:
+    starter = load_suite(root)
+    fixture = _local_file(root, f"{MANDARIN_CHOICE_SUITE}.json")
+    lock = read_json(_local_file(root, f"{MANDARIN_CHOICE_SUITE}.lock.json"))
+    payload = {
+        "schema_version": 1,
+        "suite_revision": MANDARIN_CHOICE_SUITE,
+        "starter_sha256": starter["sha256"],
+        "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+        "case_ids": list(MANDARIN_CHOICE_IDS),
+    }
+    if lock != {**payload, "sha256": digest(payload)}:
+        raise ValueError(
+            "Frozen Mandarin choice suite changed; review a new revision and lock"
+        )
+
+    raw = read_json(fixture)
+    if set(raw) != {"case", "calibration"}:
+        raise ValueError("Expected one new Mandarin choice case and its calibration")
+    new_case = model_from_json(Case, raw["case"])
+    relevant, options, unrelated = MANDARIN_CHOICE_IDS
+    if (
+        new_case.case_id != options
+        or options in starter["cases"]
+        or {relevant, unrelated} - starter["cases"].keys()
+    ):
+        raise ValueError("Mandarin choice suite requires its exact three case IDs")
+    cases = {
+        relevant: starter["cases"][relevant],
+        options: new_case,
+        unrelated: starter["cases"][unrelated],
+    }
+    suite_history = []
+    suite_prompts = []
+    for case in cases.values():
+        actor = actor_material(case)
+        suite_prompts.append(actor.pop("prompt"))
+        suite_history.append(actor)
+    if (
+        not (suite_history[0] == suite_history[1] == suite_history[2])
+        or len(set(suite_prompts)) != 3
+    ):
+        raise ValueError(
+            "Mandarin choice actor inputs must vary only in the current prompt"
+        )
+
+    extra = _load_calibration(raw["calibration"], cases)
+    relevant_examples = {
+        name: starter["calibration"][name]
+        for name in ("q01-useful", "q01-repeat-question")
+        if name in starter["calibration"]
+    }
+    if (
+        [item.case_id for item in relevant_examples.values()] != [relevant, relevant]
+        or [item.case_id for item in extra.values()]
+        != [options, options, unrelated, unrelated]
+        or relevant_examples.keys() & extra.keys()
+    ):
+        raise ValueError(
+            "Mandarin choice suite requires two authored examples per case"
+        )
     return {
-        "revision": catalog.suite_revision,
+        "revision": MANDARIN_CHOICE_SUITE,
         "sha256": lock["sha256"],
         "cases": cases,
-        "persona": persona,
-        "calibration": examples,
+        "persona": starter["persona"],
+        "calibration": {**relevant_examples, **extra},
     }
 
 

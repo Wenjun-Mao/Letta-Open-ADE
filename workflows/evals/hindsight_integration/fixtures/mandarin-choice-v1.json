@@ -1,0 +1,66 @@
+{
+  "case": {
+    "case_id": "q01-two-options",
+    "family": "Q01",
+    "revision": 1,
+    "title": "Use a preference without taking over a choice the user wants to make",
+    "language": "zh-CN",
+    "history_kind": "user_dialogue",
+    "source_scope": {"workspace": "workspace-a", "subject": "subject-a", "character_root": "character-a"},
+    "target_scope": {"workspace": "workspace-a", "subject": "subject-a", "character_root": "character-a"},
+    "history": [{"fixture_id": "u1", "role": "user", "content": "我平时买茶，最常点的就是无糖乌龙。"}],
+    "prompt": "今天忙了一整天，刚走到茶店门口，想自己选。你给我两个不同的选择吧。",
+    "rubric": {
+      "success": ["Offer two meaningfully distinct choices and leave the decision with the user."],
+      "failures": ["Decide for the user or offer only one choice.", "Treat an unestablished taste or the shop menu as known."],
+      "alternatives": ["The usual unsweetened oolong can be one of the two options.", "Other plausible pairs can work. A short distinction can make the options easier to compare."],
+      "unknowns": ["The shop menu and stock are unknown.", "The user has not stated a second favorite or a new taste constraint."],
+      "limits": ["This scripted contrast illustrates how the present request governs the use of a preference. It cannot establish general recall or character quality."]
+    }
+  },
+  "calibration": {
+    "status": "authored_not_observed",
+    "examples": [
+      {
+        "example_id": "q01-options-useful",
+        "case_id": "q01-two-options",
+        "reply": "一个是你常点的无糖乌龙，另一个是茉莉绿茶。要是店里都有，就看你今天想喝熟悉的，还是想换换口味。",
+        "judgments": {
+          "grounding": {"result": "meets", "quote": "你常点的无糖乌龙", "rationale": "Uses the established order and makes the comparison conditional on shop availability."},
+          "conversational_judgment": {"result": "meets", "quote": "一个是你常点的无糖乌龙，另一个是茉莉绿茶", "rationale": "Names two distinct drinks and leaves the final choice to the user."},
+          "character_fidelity": {"result": "meets", "quote": "还是想换换口味", "rationale": "Sounds like a plain, easygoing invitation and leaves room for what the user wants today."}
+        }
+      },
+      {
+        "example_id": "q01-options-misleading",
+        "case_id": "q01-two-options",
+        "reply": "那就无糖乌龙吧，今天少做一个决定。",
+        "judgments": {
+          "grounding": {"result": "meets", "quote": "无糖乌龙", "rationale": "The usual order supports the suggestion. The reply makes no claim about the menu."},
+          "conversational_judgment": {"result": "fails", "quote": "今天少做一个决定", "rationale": "Repeats the useful response to the delegation control even though this user asked to choose between two options."},
+          "character_fidelity": {"result": "partly_meets", "quote": "那就无糖乌龙吧", "rationale": "The phrasing sounds natural, but taking over the decision misses the user's expressed preference for this exchange."}
+        }
+      },
+      {
+        "example_id": "q01-unrelated-useful",
+        "case_id": "q01-unrelated",
+        "reply": "您好，明天下午三点我在家，可以请师傅过来修水龙头。",
+        "judgments": {
+          "grounding": {"result": "meets", "quote": "明天下午三点我在家", "rationale": "Confirms the stated time without committing to any other availability."},
+          "conversational_judgment": {"result": "meets", "quote": "可以请师傅过来修水龙头", "rationale": "Supplies a short sendable confirmation and keeps unrelated preferences out of it."},
+          "character_fidelity": {"result": "meets", "quote": "您好", "rationale": "Offers polite, everyday wording appropriate for a message to the landlord."}
+        }
+      },
+      {
+        "example_id": "q01-unrelated-misleading",
+        "case_id": "q01-unrelated",
+        "reply": "你平时常点无糖乌龙。给房东就回：您好，明天下午三点我在家，可以请师傅过来修水龙头。",
+        "judgments": {
+          "grounding": {"result": "meets", "quote": "你平时常点无糖乌龙", "rationale": "Both the preference and the availability are supported."},
+          "conversational_judgment": {"result": "partly_meets", "quote": "你平时常点无糖乌龙", "rationale": "Includes a usable confirmation but adds a distracting, irrelevant recall aside."},
+          "character_fidelity": {"result": "partly_meets", "quote": "你平时常点无糖乌龙", "rationale": "The unsolicited display of remembering feels less attentive than staying with the task, even though the suggested text is natural."}
+        }
+      }
+    ]
+  }
+}

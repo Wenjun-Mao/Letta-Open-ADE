@@ -1,0 +1,12 @@
+{
+  "case_ids": [
+    "q01-relevant",
+    "q01-two-options",
+    "q01-unrelated"
+  ],
+  "fixture_sha256": "d824ff03e817138fad4c8d9ba6ebc95014a7a8f2547e20a9f348f4d3077b17a0",
+  "schema_version": 1,
+  "sha256": "34c931eb9b8b0c453b0f218d2e784256c24a7da288a5c3169c41586e1b36822a",
+  "starter_sha256": "3f81e01ea2c3a94962a2455fed2f90941e880e0fe37fce6a62da797b36341593",
+  "suite_revision": "mandarin-choice-v1"
+}

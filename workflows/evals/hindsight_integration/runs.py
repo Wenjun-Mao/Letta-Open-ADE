@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-import subprocess
 import re
+import subprocess
 from pathlib import Path
 
 from agent_runtime_eval_contracts.qualification import policy_bundle_hash
 
-from .casebook import PROJECT_ROOT, WORKFLOW_ROOT, load_suite
+from .casebook import (
+    MANDARIN_CHOICE_IDS,
+    MANDARIN_CHOICE_SUITE,
+    PROJECT_ROOT,
+    WORKFLOW_ROOT,
+    load_mandarin_choice_suite,
+    load_suite,
+)
 from .checks import mechanical_issues, reject_sensitive_fields
 from .models import Attempt, Capture, Case, Mode, Observation, Run, RuntimeBinding
 from .records import digest, load_sealed, seal, utc_now, write_new
@@ -23,8 +30,24 @@ def prepare_run(
     repeats: int = 1,
     case_ids: list[str] | None = None,
     evaluator_revision: str | None = None,
+    suite_name: str | None = None,
 ) -> Run:
-    suite = load_suite()
+    if suite_name is None:
+        suite = load_suite()
+    elif suite_name == MANDARIN_CHOICE_SUITE:
+        if mode != "offline_scripted":
+            raise ValueError(
+                "Mandarin choice suite only supports offline scripted evidence"
+            )
+        if case_ids is not None and case_ids != list(MANDARIN_CHOICE_IDS):
+            raise ValueError(
+                "Mandarin choice suite requires all three cases in frozen order"
+            )
+        if repeats != 2:
+            raise ValueError("Mandarin choice suite requires two repeats per case")
+        suite = load_mandarin_choice_suite()
+    else:
+        raise ValueError(f"Unknown assessment suite: {suite_name}")
     selected = list(suite["cases"]) if case_ids is None else case_ids
     if (
         not selected

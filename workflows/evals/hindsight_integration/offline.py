@@ -3,9 +3,15 @@
 from datetime import timedelta
 from pathlib import Path
 
-from .casebook import actor_material, load_suite
+from .casebook import (
+    MANDARIN_CHOICE_SUITE,
+    Calibration,
+    actor_material,
+    load_mandarin_choice_suite,
+    load_suite,
+)
 from .models import LENSES, Observation, Review, RuntimeBinding, Scope, SourceMessage
-from .records import digest, model_from_json, utc_now
+from .records import digest, model_from_json, utc_now, write_new
 from .report import write_report
 from .reviews import record_review, review_template
 from .runs import load_attempt, prepare_run, record_capture, start_attempt
@@ -114,6 +120,46 @@ def scripted_observation(path: Path, reply: str) -> Observation:
     )
 
 
+def _record_example_review(path: Path, example: Calibration) -> None:
+    review = review_template(path)
+    review.update(
+        kind="scripted_example",
+        reviewer="authored-calibration-example",
+        judgments={
+            lens: judgment.model_dump() for lens, judgment in example.judgments.items()
+        },
+    )
+    record_review(path, model_from_json(Review, review))
+
+
+def mandarin_choice_dry_run(root: Path) -> dict:
+    suite = load_mandarin_choice_suite()
+    run = prepare_run(
+        root,
+        run_id=MANDARIN_CHOICE_SUITE,
+        mode="offline_scripted",
+        runtime=scripted_runtime(),
+        repeats=2,
+        suite_name=MANDARIN_CHOICE_SUITE,
+    )
+    for case in run.cases:
+        examples = [
+            example
+            for example in suite["calibration"].values()
+            if example.case_id == case.case_id
+        ]
+        for repeat, example in enumerate(examples, start=1):
+            path = start_attempt(root, case.case_id, repeat)
+            write_new(path / "actor-input.json", actor_material(case))
+            issues = record_capture(path, scripted_observation(path, example.reply))
+            if issues:
+                raise ValueError(
+                    f"Scripted fixture failed its mechanical checks: {issues}"
+                )
+            _record_example_review(path, example)
+    return write_report(root, root / "report")
+
+
 def dry_run(root: Path) -> dict:
     suite = load_suite()
     prepare_run(
@@ -136,16 +182,7 @@ def dry_run(root: Path) -> dict:
         if issues:
             raise ValueError(f"Scripted fixture failed its mechanical checks: {issues}")
         if reviewed:
-            review = review_template(path)
-            review.update(
-                kind="scripted_example",
-                reviewer="authored-calibration-example",
-                judgments={
-                    lens: judgment.model_dump()
-                    for lens, judgment in example.judgments.items()
-                },
-            )
-            record_review(path, model_from_json(Review, review))
+            _record_example_review(path, example)
     path = start_attempt(root, "q05-listen", 1)
     record_capture(
         path,
