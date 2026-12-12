@@ -513,6 +513,9 @@ gates remain failed/pending, not quietly waived to finish the milestone.
 
 ## Later Stages: Retained Direction, Outside This Execution Package
 
+The [Agent Studio Retry and Mandarin contrasts plan](agent-studio-retry-and-mandarin-contrasts.md)
+details a bounded offline slice, not a renewal of Stage 1 live authority.
+
 **Stage 2: broader boundaries and quality.** Expand isolation across archived
 chats/persona versions, inspection/forged IDs and races; delivery crash points,
 sustained backlog and model/DB contention; malformed/auth/timeout failures;
