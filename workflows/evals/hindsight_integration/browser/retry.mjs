@@ -5,29 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { control, closeControl } from "./control.mjs";
 import { check, digest, eventFields, evidence, Failure, observe, sessions, turns, until, uuid, watchSignals } from "./evidence.mjs";
 
-// Observation only: no transport, timers or product state are replaced.
-function installUi() {
-  window.__adeReadStudio = () => {
-    const $ = (selector) => document.querySelector(selector);
-    return {
-      selected: new URL(location.href).searchParams.get("conversation"),
-      listed: $(".studio-session[aria-current=page] strong")?.textContent,
-      title: $(".studio-conversation-heading h2")?.textContent,
-      status: $(".studio-conversation-heading .studio-status")?.textContent,
-      disabled: $("#studio-message")?.disabled,
-      actionBusy: $(".studio-conversation-heading button")?.disabled,
-      alerts: document.querySelectorAll(".agent-studio-root [role=alert]").length,
-      warnings: document.querySelectorAll(".studio-conversation [role=status]").length,
-      streamWarning: Boolean($(".studio-stream-warning")),
-      runError: Boolean($(".studio-run-error")),
-      messages: [...document.querySelectorAll(".studio-message-list > article")].map((node) => ({
-        id: node.id.replace(/^message-/, ""), text: node.querySelector(":scope > p")?.textContent,
-        role: node.classList.contains("studio-message-user") ? "user" : "assistant",
-        activity: node.querySelector(".studio-turn-activity > small")?.textContent,
-      })),
-    };
-  };
-}
+import { installUi } from "./studio-view.mjs";
 
 const view = (page) => page.evaluate(() => window.__adeReadStudio());
 const button = (page, name) => page.getByRole("button", { name });
@@ -76,8 +54,12 @@ async function main() {
   }
   const chatUrl = (chat) => `${origin}/agent-studio?conversation=${chat.id}`;
   async function readSelected(page, chat, label, test) {
+    let previous;
     return until(label, async () => {
       const ui = await view(page);
+      const key = JSON.stringify(ui);
+      if (previous !== key) log("observed-ui", { label, ...ui });
+      previous = key;
       return selected(ui, chat) && await test(ui) && ui;
     }, 210_000);
   }
@@ -169,7 +151,7 @@ async function main() {
 
   try {
     const { chromium } = createRequire(import.meta.url)(playwright);
-    const launch = { channel: "chrome", headless: true, args: [
+    const launch = { channel: "chrome", headless: true, handleSIGINT: false, handleSIGTERM: false, args: [
       "--disable-background-networking", "--disable-quic",
       "--proxy-server=http://ade-browser-denied.invalid:9",
       `--proxy-bypass-list=<-loopback>;${origin}`,

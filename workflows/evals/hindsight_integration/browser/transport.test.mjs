@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { observe, runs, until } from "./evidence.mjs";
+import { installUi } from "./studio-view.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH);
 
@@ -38,6 +39,29 @@ test("real browser Retry gates relay one receipt and perturb only designated rea
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
   ] });
   t.after(() => browser.close());
+  await t.test("memory inspection outage is distinct from a reply error", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.setContent(`<div class="agent-studio-root">
+        <main class="studio-conversation"><div role="status">Saved, retry possible</div></main>
+        <aside class="studio-relationship-memory"><p role="alert">Inspection unavailable</p>
+          <details><p role="alert">Operations unavailable</p></details></aside>
+      </div>`);
+      await page.evaluate(installUi);
+      const before = await page.evaluate(() => window.__adeReadStudio());
+      assert.equal(before.memoryAlerts, 2);
+      assert.equal(before.alerts, 0);
+      assert.equal(before.warnings, 1);
+      await page.locator(".studio-conversation").evaluate(node => {
+        node.insertAdjacentHTML("beforeend", '<p role="alert" class="studio-run-error">Error</p>');
+      });
+      const after = await page.evaluate(() => window.__adeReadStudio());
+      assert.equal(after.alerts, 1);
+      assert.equal(after.runError, true);
+    } finally {
+      await page.close();
+    }
+  });
   for (const mode of ["ordinary", "broken-observation", "late-ack", "return-before-forward"]) {
     await t.test(mode, async () => {
       const context = await browser.newContext();
