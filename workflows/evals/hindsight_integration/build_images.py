@@ -11,12 +11,36 @@ from .operations import DockerOperations, Lease, check_lease, create_record, res
 from .startup import require_configuration
 
 
+def require_readable_source(project_root: Path) -> None:
+    # Docker COPY preserves modes but assigns root ownership. The private
+    # release parent is not copied. Check only inputs to the Python image.
+    for folder in (
+        "workflows",
+        "services/ade-api",
+        "services/model-router",
+        "packages",
+        "scripts",
+        "config",
+        "content",
+    ):
+        source = project_root / folder
+        if not source.exists():
+            continue
+        for path in (source, *source.rglob("*")):
+            required = 0o005 if path.is_dir() else 0o004
+            if path.is_symlink() or path.stat().st_mode & required != required:
+                raise ValueError(
+                    f"Source unusable by non-root candidate: {path.relative_to(project_root)}"
+                )
+
+
 def build_images(root: Path, environment: Path, *, project_root: Path | None = None):
     lease = Lease.load(root)
     require_configuration(root, environment, lease)
     project_root = project_root or Path(__file__).resolve().parents[3]
     if project_root.name != lease.source_revision:
         raise ValueError("Build only an exact immutable staged release directory")
+    require_readable_source(project_root)
     values = {}
     for line in environment.read_text().splitlines():
         key, separator, value = line.partition("=")

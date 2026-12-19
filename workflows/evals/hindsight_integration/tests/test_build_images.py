@@ -25,7 +25,14 @@ def setup(tmp_path, monkeypatch):
         source_fingerprint="c" * 64,
     )
     project = tmp_path / ("a" * 40)
-    project.mkdir()
+    project.mkdir(mode=0o700)
+    package = project / "workflows/evals/hindsight_integration"
+    package.mkdir(parents=True)
+    for directory in (package, package.parent, package.parent.parent):
+        directory.chmod(0o755)
+    module = package / "product_database.py"
+    module.touch()
+    module.chmod(0o644)
     monkeypatch.setattr(build_images.time, "time", lambda: 100)
     monkeypatch.setattr(
         build_images,
@@ -38,6 +45,26 @@ def setup(tmp_path, monkeypatch):
         lambda: SimpleNamespace(snapshot=lambda ids=None: [], owned=lambda lease: []),
     )
     return root, environment, project
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["workflows/evals", "workflows/evals/hindsight_integration/product_database.py"],
+)
+def test_refuse_root_only_source_before_non_root_bootstrap(
+    tmp_path, monkeypatch, relative
+):
+    root, environment, project = setup(tmp_path, monkeypatch)
+    path = project / relative
+    path.chmod(0o700 if path.is_dir() else 0o600)
+    monkeypatch.setattr(
+        build_images.subprocess,
+        "run",
+        lambda *a, **kw: pytest.fail("started build with unreadable source"),
+    )
+    with pytest.raises(ValueError, match="non-root"):
+        build_images.build_images(root, environment, project_root=project)
+    assert not (root / "builds").exists()
 
 
 def test_builds_are_serial_bounded_and_source_bound_without_global_builder_change(

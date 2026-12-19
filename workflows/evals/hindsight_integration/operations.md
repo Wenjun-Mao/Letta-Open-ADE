@@ -10,6 +10,12 @@ Stage a clean committed source archive beneath
 `/mnt/projects/apps/ade-hindsight-integration/releases/<commit>/`. Keep private
 configuration outside releases, and never copy the root repository `.env` or
 historical banks into the candidate. Record the exact commit and archive hash.
+Keep the outer release directory private (0700), but preserve the archived
+source modes inside it (directories 0755, text 0644, executables 0755).
+For example, extract a verified Git archive under a 022 umask inside that
+private directory. Docker COPY assigns root ownership and preserves modes;
+0700 nested directories prevent the non-root migration and runner imports.
+Do not change the permissions of private data or an existing release.
 Use `/mnt/projects/apps/ade-hindsight-integration/private/activations/<activation>/`
 for the immutable lease, checks, private HTTP evidence and owned resource receipts.
 
