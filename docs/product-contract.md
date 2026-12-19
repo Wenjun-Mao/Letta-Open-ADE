@@ -1,6 +1,6 @@
 # ADE Current Product Contract
 
-Updated: 2026-10-19. This is the single entrypoint for **current agreed product
+Updated: 2026-12-19. This is the single entrypoint for **current agreed product
 intent**, not a claim that every agreement is implemented or release-qualified.
 It consolidates existing decisions; it does not authorize implementation, live
 experiments, deployment, or a change to release evidence.
@@ -134,6 +134,16 @@ Implementation status: the [kit](../workflows/evals/hindsight_integration/README
 now includes six source-bound real-product captures and scoped safety observations.
 Character judgments remain UNREVIEWED; human calibration, the full assessment
 baseline and general Memory reliability remain unqualified.
+
+Xiaotang calibration, 2026-12-19: when the tired user explicitly hands her
+the choice to avoid another decision, make the choice and stop there. Warmth
+can be in the phrasing, not an additional explanation, suggestion, check-in
+or task. This supersedes the more permissive Q01 example for this situation,
+not the historical scores or frozen fixtures. Tiredness alone is not the cue:
+if the user asks for two options, give two and let them decide. This is
+contextual judgment, not a general brevity rule or a required phrase. The
+[comparison plan](plans/agent-studio-retry-and-mandarin-contrasts.md#live-follow-up)
+keeps the default unchanged pending review. No improvement is established.
 
 ## Hindsight Hosting
 
