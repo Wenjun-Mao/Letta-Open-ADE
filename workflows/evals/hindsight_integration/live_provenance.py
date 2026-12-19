@@ -14,9 +14,52 @@ from .live_capture_contracts import (
 from .live_artifacts import referenced_file, journal_bodies
 from .live_readbacks import validate_readbacks
 from .models import ProductCaptureProvenance
-from .records import digest, load_sealed, seal, write_new
+from .records import digest, load_sealed, read_json, seal, write_new
 from .wire_capture import require
 from .native_checks import require_full_chinese_reranking
+
+
+def validate_arm_turn(bundle, result, session, runtime) -> None:
+    state = bundle["state"]["conversation"]
+    definition = session["agent_definition"]
+    require(
+        state["id"] == session["conversation"]["id"]
+        and state["agent_definition_id"] == definition["id"]
+        and len(state["messages"]) == state["message_total"] == 2
+        and state["summary"] is None,
+        "assessment_turn_not_bound_to_fresh_session",
+    )
+    wires = {row["request"]["request_id"]: row["request"] for row in bundle["wires"]}
+    for request in result["requests"]:
+        wire = wires[request["router_request_id"]]
+        body = wire["body"]
+        require(
+            request["stage"] == "conversation"
+            and wire["metadata"]["router_model"] == runtime.character_route
+            and body["model"] == runtime.character_route.split("::", 1)[1]
+            and body.get("stream") is False
+            and body.get("thinking") == {"type": runtime.character_settings["thinking"]}
+            and body.get("reasoning_effort")
+            == runtime.character_settings["reasoning_effort"]
+            and body.get("tool_choice") == "auto"
+            and [tool["function"]["name"] for tool in body.get("tools", [])]
+            == ["search_memory"],
+            "assessment_wire_controls_mismatch",
+        )
+        for kind, expected, source_ids in (
+            ("persona", "\n\nPersona:\n" + runtime.persona_text, [definition["id"]]),
+            ("product_instructions", runtime.system_prompt, []),
+        ):
+            parts = [item for item in request["components"] if item["kind"] == kind]
+            require(len(parts) == 1, "assessment_authored_span_missing")
+            part = parts[0]
+            message = body["messages"][part["message_index"]]
+            require(
+                message["role"] == "system"
+                and message["content"][part["start"] : part["end"]] == expected
+                and part["source_ids"] == source_ids,
+                "assessment_authored_span_mismatch",
+            )
 
 
 def validate_product_provenance(path: Path, run, case, attempt, observation) -> None:
@@ -68,10 +111,23 @@ def validate_product_provenance(path: Path, run, case, attempt, observation) -> 
         "slot_phase_coverage_incomplete",
     )
     expected = [seed.content for seed in case.history] + [case.prompt]
+    bodies = set()
+    for journal in manifest.journals:
+        bodies.update(journal_bodies(path, journal))
+    readback_path = referenced_file(path, manifest.readbacks)
+    readbacks, _ = load_sealed(readback_path, "product-readbacks", ProductReadbacks)
+    if run.assessment_arm:
+        require(
+            manifest.source == run.assessment_arm.source
+            and read_json(path / "actor.json") == actor_material(case)
+            and manifest.collections == [*setup, *probes],
+            "assessment_actor_source_or_phase_order_mismatch",
+        )
     probe_bundle = None
     for ref, content in zip([*setup, *probes], expected, strict=True):
+        bundle_path = referenced_file(path, ref)
         bundle, _ = load_sealed(
-            referenced_file(path, ref), "product-run-collection", ProductCollection
+            bundle_path, "product-run-collection", ProductCollection
         )
         require(
             bundle.scope == manifest.scope
@@ -82,7 +138,7 @@ def validate_product_provenance(path: Path, run, case, attempt, observation) -> 
             and bundle.fresh_probe == (ref.phase == "probe"),
             "phase_binding_mismatch",
         )
-        qualify_run_capture(
+        result = qualify_run_capture(
             run=bundle.run,
             export=bundle.export,
             state=bundle.state["conversation"],
@@ -93,6 +149,29 @@ def validate_product_provenance(path: Path, run, case, attempt, observation) -> 
             expected_input=content,
             fresh_probe=bundle.fresh_probe,
         )
+        if run.assessment_arm:
+            require(
+                read_json(bundle_path.parent / "validation.json")
+                == {"complete": True, **result}
+                and all(
+                    digest(value) in bodies
+                    for value in (
+                        bundle.run,
+                        bundle.export,
+                        bundle.state,
+                        *bundle.wires,
+                    )
+                ),
+                "assessment_phase_validation_or_http_journal_mismatch",
+            )
+            session = (
+                readbacks.probe_session
+                if ref.phase == "probe"
+                else readbacks.source_session
+            )
+            validate_arm_turn(
+                bundle.model_dump(mode="json"), result, session, run.runtime
+            )
         for observed in bundle.export["observations"]:
             for record in observed["records"]:
                 if record["type"] == "context.sources":
@@ -103,11 +182,6 @@ def validate_product_provenance(path: Path, run, case, attempt, observation) -> 
                     )
         if ref.phase == "probe":
             probe_bundle = bundle
-    bodies = set()
-    for journal in manifest.journals:
-        bodies.update(journal_bodies(path, journal))
-    readback_path = referenced_file(path, manifest.readbacks)
-    readbacks, _ = load_sealed(readback_path, "product-readbacks", ProductReadbacks)
     for name, value in readbacks.model_dump(mode="json").items():
         for body in value if name == "source_documents" else [value]:
             require(digest(body) in bodies, "readback_missing_from_actual_http_journal")

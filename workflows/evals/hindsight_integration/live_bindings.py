@@ -11,7 +11,7 @@ from model_catalog_contracts.deployment_manifest import DeploymentManifest
 from ade_api.integrations.hindsight_bank import bank_configuration_sha256
 from content.prompts.system.chat.chat_v20261019 import PROMPT
 
-from .casebook import load_suite
+from .casebook import ORIGINAL_PERSONA, VARIANT_PERSONA, load_suite
 from .models import RuntimeBinding
 from .model_cache import WEIGHT_SHA256, REVISION as RERANKER_REVISION
 from .public_http import get_json
@@ -22,6 +22,61 @@ from .wire_capture import require, validate_wire
 CONFIG = Path(__file__).with_name("config")
 CHARACTER_ROUTE = "deepseek::deepseek-flash"
 EMBEDDING_ROUTE = "dgx_embedding_sidecar::Qwen/Qwen3-Embedding-0.6B"
+
+
+def bind_assessment_persona(stock: RuntimeBinding, text: str) -> RuntimeBinding:
+    return stock.model_copy(
+        update={
+            "persona_text": text,
+            "persona_version": hashlib.sha256(text.encode()).hexdigest(),
+        }
+    )
+
+
+async def assessment_defaults(
+    api, runtime: RuntimeBinding, *, persona_key: str
+) -> dict:
+    studio = await get_json(api, "/api/v3/agent-studio/options")
+    catalog = await get_json(
+        api, "/api/v2/prompt-center/catalog", params={"scenario": "chat"}
+    )
+    default = [b for b in studio["bundles"] if b["key"] == studio["default_bundle_key"]]
+    require(
+        len(default) == 1
+        and default[0]["persona_key"] == ORIGINAL_PERSONA
+        and default[0]["prompt_key"] == runtime.prompt_version
+        and default[0]["model_key"]
+        == default[0]["compaction_model_key"]
+        == runtime.character_route
+        and default[0]["tool_names"] == ["search_memory"]
+        and default[0]["memory_policy_version"] == "hindsight-message-v1"
+        and catalog["defaults"]["persona_key"] == ORIGINAL_PERSONA,
+        "assessment_defaults_changed",
+    )
+    available = {row["key"] for row in catalog["personas"] if row["scenario"] == "chat"}
+    require(
+        ORIGINAL_PERSONA in available
+        and (VARIANT_PERSONA in available) == (persona_key == VARIANT_PERSONA),
+        "assessment_persona_not_at_expected_authoring_stage",
+    )
+    return {"studio": studio, "prompt_center": catalog["defaults"]}
+
+
+def assessment_environment_identity(observed: dict) -> dict:
+    return {
+        **{
+            key: observed[key]
+            for key in ("character", "memory", "embedding", "assessment_defaults")
+        },
+        "routes": sorted(
+            (
+                item
+                for item in observed["catalog"]["items"]
+                if item["model_key"] in {CHARACTER_ROUTE, EMBEDDING_ROUTE}
+            ),
+            key=lambda item: item["model_key"],
+        ),
+    }
 
 
 def declared_runtime(revision: str):
@@ -97,7 +152,9 @@ async def wire_records(router, *, run_id=None):
         require(bool(page["items"]), "wire_pagination_incomplete")
 
 
-async def preflight(api, router, native, *, source: dict, timeout=240):
+async def preflight(
+    api, router, native, *, source: dict, timeout=240, assessment=False
+):
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -136,6 +193,10 @@ async def preflight(api, router, native, *, source: dict, timeout=240):
     dimension_proof = []
     for record in observations:
         if record["request"]["metadata"].get("router_model") != EMBEDDING_ROUTE:
+            continue
+        # Earlier candidate traffic is journaled, but failed or pending calls
+        # cannot attest to the embedding deployment's initialized dimensions.
+        if assessment and (record["outcome"] or {}).get("http_status") != 200:
             continue
         request = validate_wire(record)
         outcome = record["outcome"]

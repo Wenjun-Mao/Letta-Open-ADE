@@ -15,6 +15,12 @@ FIXTURES = WORKFLOW_ROOT / "fixtures"
 PROJECT_ROOT = WORKFLOW_ROOT.parents[2]
 MANDARIN_CHOICE_SUITE = "mandarin-choice-v1"
 MANDARIN_CHOICE_IDS = ("q01-relevant", "q01-two-options", "q01-unrelated")
+LIVE_CHOICE_SUITE = "mandarin-choice-live-v1"
+LIVE_CHOICE_IDS = (*MANDARIN_CHOICE_IDS, "q01-breakfast-pick", "q01-breakfast-pair")
+LIVE_CHOICE_REPEATS = 2
+LIVE_CHOICE_SHA256 = "fd9b6aadb67e704e27a0f561899dd81ed5ce22bf5784b8c1376188a9844daf4f"
+ORIGINAL_PERSONA = "chat_linxiaotang"
+VARIANT_PERSONA = "chat_linxiaotang_restraint_v1"
 
 
 class Calibration(Record):
@@ -201,6 +207,55 @@ def load_mandarin_choice_suite(root: Path = FIXTURES) -> dict:
         "cases": cases,
         "persona": starter["persona"],
         "calibration": {**relevant_examples, **extra},
+    }
+
+
+def load_live_choice_suite(root: Path = FIXTURES) -> dict:
+    choice = load_mandarin_choice_suite(root)
+    raw = read_json(_local_file(root, f"{LIVE_CHOICE_SUITE}.json"))
+    if set(raw) != {"breakfast_seed", "breakfast_pick", "breakfast_pair", "rubrics"}:
+        raise ValueError("Unexpected live-choice fixture fields")
+    rubrics = raw["rubrics"]
+    if set(rubrics) != {"decision", "options", "unrelated"}:
+        raise ValueError("Unexpected live-choice rubrics")
+    tea = [case.model_dump(mode="json") for case in choice["cases"].values()]
+    cases = [
+        {**case, "revision": case["revision"] + 1, "rubric": rubrics[lens]}
+        for case, lens in zip(tea, ("decision", "options", "unrelated"), strict=True)
+    ]
+    for index, request, title, lens in (
+        (0, "breakfast_pick", "Decide on the usual breakfast", "decision"),
+        (1, "breakfast_pair", "Let the user choose their breakfast", "options"),
+    ):
+        base = tea[index]
+        cases.append(
+            {
+                **base,
+                "case_id": LIVE_CHOICE_IDS[len(cases)],
+                "title": title,
+                "history": [{**base["history"][0], "content": raw["breakfast_seed"]}],
+                "prompt": raw[request],
+                "rubric": rubrics[lens],
+            }
+        )
+    payload = {
+        "schema_version": 1,
+        "suite_revision": LIVE_CHOICE_SUITE,
+        "starter_sha256": read_json(root / "lock.json")["sha256"],
+        "choice_sha256": choice["sha256"],
+        "repeats": LIVE_CHOICE_REPEATS,
+        "cases": cases,
+    }
+    if (
+        digest(payload) != LIVE_CHOICE_SHA256
+        or choice["persona"]["key"] != ORIGINAL_PERSONA
+    ):
+        raise ValueError("Frozen live Mandarin choice selection changed")
+    return {
+        "revision": LIVE_CHOICE_SUITE,
+        "sha256": LIVE_CHOICE_SHA256,
+        "cases": {case["case_id"]: model_from_json(Case, case) for case in cases},
+        "persona": choice["persona"],
     }
 
 

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .checks import reject_sensitive_fields
 from .live_capture_contracts import FileReference, HttpJournal
+from .models import Record
 from .records import digest, load_sealed, read_json
 from .wire_capture import require
 
@@ -71,3 +72,37 @@ def journal_bodies(root: Path, ref: FileReference) -> set[str]:
             require(200 <= value["status"] < 300, "http_readback_failed")
             bodies.add(digest(value["body"]))
     return bodies
+
+
+class TrafficSnapshot(Record):
+    started_at: float
+    finished_at: float
+    records: list[dict]
+    missing_outcome_request_ids: list[str]
+    limitation: str
+
+
+def verify_arm_traffic(root: Path, captured: dict[str, str]) -> None:
+    traffic = root / "traffic"
+    require(
+        not (traffic / "failure.json").exists(), "assessment_traffic_snapshot_failed"
+    )
+    snapshot, _ = load_sealed(
+        traffic / "snapshot.json", "product-traffic-snapshot", TrafficSnapshot
+    )
+    journal = journal_bodies(
+        traffic, reference(traffic, traffic / "router-http/index.json")
+    )
+    records = {item["request"]["request_id"]: digest(item) for item in snapshot.records}
+    require(
+        len(records) == len(snapshot.records)
+        and set(records.values()) <= journal
+        and captured.items() <= records.items()
+        and snapshot.missing_outcome_request_ids
+        == [
+            item["request"]["request_id"]
+            for item in snapshot.records
+            if item["outcome"] is None
+        ],
+        "assessment_router_snapshot_mismatch",
+    )

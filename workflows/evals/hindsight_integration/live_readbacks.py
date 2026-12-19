@@ -18,12 +18,20 @@ def validate_readbacks(readbacks, observation, manifest, case, run):
         source_conversation_id=manifest.source_conversation_id,
         probe_conversation_id=manifest.probe_conversation_id,
         runtime=run.runtime,
+        persona_key=run.assessment_arm.persona_key if run.assessment_arm else None,
     )
     validate_sources(readbacks, observation, manifest, case, source)
 
 
 def validate_session_bindings(
-    source, probe, scope, *, source_conversation_id, probe_conversation_id, runtime
+    source,
+    probe,
+    scope,
+    *,
+    source_conversation_id,
+    probe_conversation_id,
+    runtime,
+    persona_key=None,
 ):
     require(
         source_conversation_id != probe_conversation_id
@@ -42,6 +50,39 @@ def validate_session_bindings(
             "session_scope_mismatch",
         )
         validate_authored_binding(session, runtime)
+        if persona_key is not None:
+            definition = session["agent_definition"]
+            conversation = session["conversation"]
+            require(
+                definition["persona_key"] == persona_key
+                and definition["persona_sha256"] == runtime.persona_version
+                and definition["prompt_key"] == runtime.prompt_version
+                and definition["version"] == 1
+                and definition["tool_names"] == ["search_memory"]
+                and definition["memory_policy_version"] == "hindsight-message-v1"
+                and len(definition["deployments"]) == 2
+                and all(
+                    row["route_alias"] == runtime.character_route
+                    for row in definition["deployments"]
+                )
+                and conversation["agent_definition_id"] == definition["id"]
+                and conversation["memory_subject_id"] == scope["subject_id"]
+                and conversation["purpose"] == "evaluation"
+                and session["idempotent_replay"] is False
+                and session["latest_run"] is None,
+                "assessment_session_binding_mismatch",
+            )
+
+
+def session_identities(source, probe) -> set[tuple[str, str]]:
+    definition = source["agent_definition"]
+    return {
+        ("subject", source["memory_subject"]["id"]),
+        ("character_root", definition["agent_definition_id"]),
+        ("definition_version", definition["id"]),
+        ("conversation", source["conversation"]["id"]),
+        ("conversation", probe["conversation"]["id"]),
+    }
 
 
 def validate_authored_binding(session, runtime):

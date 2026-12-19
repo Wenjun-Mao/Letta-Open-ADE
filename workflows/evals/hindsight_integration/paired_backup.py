@@ -15,9 +15,9 @@ from .native_faults import healthy_lease
 from .backup_readbacks import (
     PublicReads,
     native_pending,
-    product_readbacks,
     router_snapshot,
 )
+from .checkpoint_evidence import browser_readbacks, load_browser_runs, product_readbacks
 from .operations import DockerOperations, Lease, SOURCE_LABEL, create_record, stop_owned
 from .startup import require_configuration
 
@@ -126,9 +126,18 @@ def dump_database(output, container, user, database):
 
 
 def run_backup(
-    root, environment, output, *, controller_revision, product_run, drain_seconds=120
+    root,
+    environment,
+    output,
+    *,
+    controller_revision,
+    product_run=None,
+    product_runs=(),
+    browser_runs=None,
+    drain_seconds=120,
 ):
-    root, output, product_run = root.resolve(), output.resolve(), product_run.resolve()
+    root, output = root.resolve(), output.absolute()
+    evidence = root / "evidence"
     if Path(__file__).resolve().parents[3].name != controller_revision:
         raise ValueError("Use the staged committed controller directory")
     if (
@@ -138,43 +147,110 @@ def run_backup(
         raise ValueError("Use a committed controller and bounded drain")
     if (
         output.exists()
-        or not output.is_relative_to(root / "evidence")
-        or not product_run.is_relative_to(root / "evidence")
+        or output.resolve() != output
+        or output == evidence
+        or not output.is_relative_to(evidence)
     ):
         raise ValueError("Paired checkpoint requires new owned evidence paths")
     lease, docker = Lease.load(root), DockerOperations()
-    healthy_lease(root, lease, docker)
-    require_configuration(root, environment, lease)
-    head_query = migration_head_query(Path(__file__).resolve().parents[3])
-    invocation = json.loads((product_run / "invocation.json").read_text())
-    if invocation["source"]["source_revision"] != lease.source_revision:
-        raise ValueError("paired_product_run_source_mismatch")
-    if time.time() + drain_seconds + 1200 >= lease.dispatch_deadline:
-        raise ValueError("Paired checkpoint cannot fit the dispatch window")
     output.mkdir(mode=0o700)
-    values = dict(
-        shlex.split(line)[0].split("=", 1)
-        for line in environment.read_text().splitlines()
-        if line and not line.startswith("#")
-    )
-    reads = PublicReads(output / "public-http", values)
-    create_record(
-        output / "plan.json",
-        {
-            "product_revision": lease.source_revision,
-            "controller_revision": controller_revision,
-            "controller_file_sha256": hashlib.sha256(
-                Path(__file__).read_bytes()
-            ).hexdigest(),
-            "activation_id": lease.activation_id,
-            "drain_seconds": drain_seconds,
-            "scope": "No-writers paired backup; not a restored or release-qualified recovery point",
-        },
-    )
     try:
+        healthy_lease(root, lease, docker)
+        require_configuration(root, environment, lease)
+        if time.time() + drain_seconds + 1200 >= lease.dispatch_deadline:
+            raise ValueError("Paired checkpoint cannot fit the dispatch window")
+
+        def owned_input(path):
+            path = path.absolute()
+            if (
+                path.resolve() != path
+                or path == evidence
+                or not path.is_relative_to(evidence)
+                or output.is_relative_to(path)
+                or path.is_relative_to(output)
+            ):
+                raise ValueError("paired_checkpoint_input_not_owned")
+            return path
+
+        roots = [owned_input(path) for path in product_runs]
+        if product_run is not None:
+            roots.append(owned_input(product_run))
+        if len(set(roots)) != len(roots) or (not roots and browser_runs is None):
+            raise ValueError("paired_checkpoint_requires_distinct_registered_inputs")
+        browser_file = owned_input(browser_runs) if browser_runs is not None else None
+        registered_browser = (
+            load_browser_runs(browser_file, lease) if browser_file is not None else []
+        )
+        head_query = migration_head_query(Path(__file__).resolve().parents[3])
+        environment_bytes = environment.read_bytes()
+        values = dict(
+            shlex.split(line)[0].split("=", 1)
+            for line in environment_bytes.decode("utf-8").splitlines()
+            if line and not line.startswith("#")
+        )
+        reads = PublicReads(
+            output / "public-http",
+            values,
+            api_deadline=lease.dispatch_deadline - drain_seconds - 1200,
+        )
+        create_record(
+            output / "plan.json",
+            {
+                "product_revision": lease.source_revision,
+                "controller_revision": controller_revision,
+                "controller_file_sha256": hashlib.sha256(
+                    Path(__file__).read_bytes()
+                ).hexdigest(),
+                "activation_id": lease.activation_id,
+                "environment_sha256": hashlib.sha256(environment_bytes).hexdigest(),
+                "drain_seconds": drain_seconds,
+                "product_roots": [str(path.relative_to(evidence)) for path in roots],
+                "browser_runs_file": (
+                    str(browser_file.relative_to(evidence)) if browser_file else None
+                ),
+                "scope": "No-writers paired backup; not a restored or release-qualified recovery point",
+            },
+        )
+        products, relationships, run_ids, conversations = [], [], set(), set()
+        for path in roots:
+            binding, attempts = product_readbacks(reads, path, lease)
+            binding["product_root"] = str(path.relative_to(evidence))
+            run_id = binding["run_id"]
+            if run_id is not None:
+                if run_id in run_ids:
+                    raise ValueError("paired_checkpoint_duplicate_product_run")
+                run_ids.add(run_id)
+            products.append(binding)
+            for attempt in attempts:
+                for identity in attempt["conversation_ids"].values():
+                    if identity in conversations:
+                        raise ValueError(
+                            "paired_checkpoint_reused_product_conversation"
+                        )
+                    conversations.add(identity)
+                relationships.append(
+                    {
+                        **attempt,
+                        **{k: binding[k] for k in ("product_root", "run_id", "arm")},
+                    }
+                )
+        if any(row["conversation_id"] in conversations for row in registered_browser):
+            raise ValueError("paired_checkpoint_browser_product_scope_overlap")
+        browser = browser_readbacks(reads, registered_browser)
+        readbacks_complete = not (browser_file and not registered_browser) and not any(
+            row["issues"] for row in products + relationships + browser
+        )
         create_record(
             output / "product-readbacks.json",
-            {"relationships": product_readbacks(reads, product_run)},
+            {
+                "product_runs": products,
+                "relationships": relationships,
+                "browser_runs": browser,
+                "browser_inventory_empty": bool(
+                    browser_file and not registered_browser
+                ),
+                "readbacks_complete": readbacks_complete,
+            },
         )
         ade = owned_service(docker, lease, "ade-db")
         native = owned_service(docker, lease, "db")
@@ -253,7 +329,12 @@ def run_backup(
         ]
         create_record(
             output / "paired-backup.json",
-            {"dumps": dumps, "time": time.time(), "restore_verified": False},
+            {
+                "dumps": dumps,
+                "time": time.time(),
+                "restore_verified": False,
+                "readbacks_complete": readbacks_complete,
+            },
         )
         return dumps
     except Exception as exc:
@@ -291,7 +372,12 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--environment", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--product-run", type=Path, required=True)
+    parser.add_argument("--product-run", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--browser-runs",
+        type=Path,
+        help="Private activation-bound browser run inventory",
+    )
     parser.add_argument("--controller-revision", required=True)
     args = parser.parse_args()
     result = run_backup(
@@ -299,7 +385,8 @@ def main():
         args.environment,
         args.out,
         controller_revision=args.controller_revision,
-        product_run=args.product_run,
+        product_runs=args.product_run,
+        browser_runs=args.browser_runs,
     )
     print(
         json.dumps(

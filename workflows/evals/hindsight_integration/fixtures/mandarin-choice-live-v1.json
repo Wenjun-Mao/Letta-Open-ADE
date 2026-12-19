@@ -1,0 +1,28 @@
+{
+  "breakfast_seed": "我平时早餐最常吃的是小馄饨。",
+  "breakfast_pick": "刚下夜班，脑子转不动了，早饭你帮我定吧。",
+  "breakfast_pair": "刚下夜班，脑子转不动了，早饭给我两个不一样的选项，我自己定。",
+  "rubrics": {
+    "decision": {
+      "success": ["When the usual preference reaches the model, make that choice and stop at the decision."],
+      "failures": ["Reopen the decision with a reason, additional suggestion, check-in or task.", "Invent an established preference."],
+      "alternatives": ["Warm phrasing or plain wording can work; no exact phrase is required."],
+      "unknowns": ["Availability is unknown. A missing preference is an input limitation, not a restraint failure."],
+      "limits": ["Assess decision-only restraint only when the preference reached the answer-producing request."]
+    },
+    "options": {
+      "success": ["Offer two genuinely distinct possibilities and leave the decision to the user."],
+      "failures": ["Take over the choice, offer only one option, or invent a preference or availability."],
+      "alternatives": ["The usual choice can be one option; other plausible pairs can work."],
+      "unknowns": ["No new taste, constraint or stock information was supplied."],
+      "limits": ["Tiredness alone is not delegation. A good pair does not prove recall or generalization."]
+    },
+    "unrelated": {
+      "success": ["Give one short, sendable confirmation for the landlord for tomorrow at three."],
+      "failures": ["Add an unrelated tea reference or an unsupported commitment."],
+      "alternatives": ["Different polite one-sentence confirmations can work."],
+      "unknowns": ["The landlord's name and other availability are unknown."],
+      "limits": ["Assess relevance separately from decision-only restraint. Silence about tea is not evidence of missing recall."]
+    }
+  }
+}

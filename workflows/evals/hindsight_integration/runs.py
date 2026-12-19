@@ -5,19 +5,35 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
+from uuid import UUID
 
 from agent_runtime_eval_contracts.qualification import policy_bundle_hash
 
 from .casebook import (
+    LIVE_CHOICE_IDS,
+    LIVE_CHOICE_REPEATS,
+    LIVE_CHOICE_SUITE,
     MANDARIN_CHOICE_IDS,
     MANDARIN_CHOICE_SUITE,
+    ORIGINAL_PERSONA,
     PROJECT_ROOT,
+    VARIANT_PERSONA,
     WORKFLOW_ROOT,
+    load_live_choice_suite,
     load_mandarin_choice_suite,
     load_suite,
 )
 from .checks import mechanical_issues, reject_sensitive_fields
-from .models import Attempt, Capture, Case, Mode, Observation, Run, RuntimeBinding
+from .models import (
+    AssessmentArm,
+    Attempt,
+    Capture,
+    Case,
+    Mode,
+    Observation,
+    Run,
+    RuntimeBinding,
+)
 from .records import digest, load_sealed, seal, utc_now, write_new
 
 
@@ -31,6 +47,7 @@ def prepare_run(
     case_ids: list[str] | None = None,
     evaluator_revision: str | None = None,
     suite_name: str | None = None,
+    assessment_arm: AssessmentArm | None = None,
 ) -> Run:
     if suite_name is None:
         suite = load_suite()
@@ -46,6 +63,15 @@ def prepare_run(
         if repeats != 2:
             raise ValueError("Mandarin choice suite requires two repeats per case")
         suite = load_mandarin_choice_suite()
+    elif suite_name == LIVE_CHOICE_SUITE:
+        if (
+            mode != "live_capture"
+            or assessment_arm is None
+            or repeats != LIVE_CHOICE_REPEATS
+            or (case_ids is not None and case_ids != list(LIVE_CHOICE_IDS))
+        ):
+            raise ValueError("Live Mandarin choice requires one whole frozen live arm")
+        suite = load_live_choice_suite()
     else:
         raise ValueError(f"Unknown assessment suite: {suite_name}")
     selected = list(suite["cases"]) if case_ids is None else case_ids
@@ -55,7 +81,10 @@ def prepare_run(
         or set(selected) - set(suite["cases"])
     ):
         raise ValueError("Select unique, known case IDs")
-    if runtime.persona_text != suite["persona"]["content"]:
+    if (
+        suite_name != LIVE_CHOICE_SUITE
+        and runtime.persona_text != suite["persona"]["content"]
+    ):
         raise ValueError(
             "Runtime persona differs from the frozen starter persona; review a new suite"
         )
@@ -87,14 +116,66 @@ def prepare_run(
             "sha256:"
         ),
         cases=[suite["cases"][case_id] for case_id in selected],
+        assessment_arm=assessment_arm,
     )
+    validate_assessment_run(run)
     root.mkdir(parents=True, exist_ok=False)
     write_new(root / "run.json", seal("assessment-run", run))
     return run
 
 
 def load_run(root: Path) -> tuple[Run, str]:
-    return load_sealed(root / "run.json", "assessment-run", Run)
+    run, sha256 = load_sealed(root / "run.json", "assessment-run", Run)
+    validate_assessment_run(run)
+    return run, sha256
+
+
+def validate_assessment_run(run: Run) -> None:
+    arm = run.assessment_arm
+    if run.suite_revision != LIVE_CHOICE_SUITE:
+        if arm is not None:
+            raise ValueError("An assessment arm cannot change the historical suites")
+        return
+    suite = load_live_choice_suite()
+    if (
+        arm is None
+        or run.mode != "live_capture"
+        or run.suite_sha256 != suite["sha256"]
+        or run.repeats != LIVE_CHOICE_REPEATS
+        or run.cases != list(suite["cases"].values())
+    ):
+        raise ValueError("Changed or incomplete frozen live arm")
+    from .live_bindings import bind_assessment_persona, declared_runtime
+
+    source = arm.source
+    if (
+        set(source)
+        != {"activation_id", "source_revision", "source_fingerprint", "source_dirty"}
+        or source["source_dirty"] != "false"
+        or source["source_revision"] != run.evaluator_revision
+        or not re.fullmatch(r"[0-9a-f]{40}", run.evaluator_revision)
+        or not re.fullmatch(r"[0-9a-f]{64}", source["source_fingerprint"])
+        or str(UUID(source["activation_id"])) != source["activation_id"]
+    ):
+        raise ValueError("Live arm requires the exact clean activation source")
+    stock, _ = declared_runtime(run.evaluator_revision)
+    if arm.role == "original":
+        valid = (
+            arm.persona_key == ORIGINAL_PERSONA
+            and arm.baseline_report_sha256 is None
+            and arm.manager_binding_sha256 is None
+            and run.runtime == stock
+        )
+    else:
+        valid = (
+            arm.persona_key == VARIANT_PERSONA
+            and arm.baseline_report_sha256 is not None
+            and arm.manager_binding_sha256 is not None
+            and run.runtime.persona_text != stock.persona_text
+            and run.runtime == bind_assessment_persona(stock, run.runtime.persona_text)
+        )
+    if not valid:
+        raise ValueError("Runtime does not match its declared assessment arm")
 
 
 def case_for(run: Run, case_id: str) -> Case:

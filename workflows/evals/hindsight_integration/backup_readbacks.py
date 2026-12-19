@@ -10,9 +10,18 @@ from uuid import UUID
 from .operations import create_record
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class PublicReads:
-    def __init__(self, root, environment):
+    def __init__(self, root, environment, *, api_deadline=None):
         self.root, self.sequence = root, 0
+        self.api_deadline = api_deadline
+        self.opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), NoRedirect()
+        )
         self.keys = {
             "api": environment["INTEGRATION_ADE_OPERATOR_KEY"],
             "native": environment["INTEGRATION_HINDSIGHT_KEY"],
@@ -21,20 +30,29 @@ class PublicReads:
 
     def get(self, service, path, *, allowed_statuses=(200,)):
         ports = {"api": 18021, "native": 18889, "router": 18019}
+        timeout = 30
+        if service == "api" and self.api_deadline is not None:
+            timeout = min(timeout, self.api_deadline - time.time())
+            if timeout <= 0:
+                raise TimeoutError("paired_checkpoint_readback_window_closed")
         request = urllib.request.Request(
             f"http://127.0.0.1:{ports[service]}{path}",
             headers={"Authorization": "Bearer " + self.keys[service]},
         )
         try:
-            response = urllib.request.urlopen(request, timeout=30)
+            response = self.opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:
             response = exc
         with response:
-            value = json.loads(response.read())
             status = response.status
+            value = (
+                json.loads(response.read())
+                if status == 200
+                else {"unavailable_http_status": status}
+            )
         self.sequence += 1
         # Native task payloads/error bodies are not needed to preserve operation IDs.
-        if service == "native":
+        if service == "native" and status == 200:
             value = {
                 "bank_id": value.get("bank_id"),
                 "total": value.get("total"),
@@ -52,6 +70,8 @@ class PublicReads:
                     for row in value.get("operations", [])
                 ],
             }
+        if any(key and key in json.dumps(value) for key in self.keys.values()):
+            raise ValueError("paired_checkpoint_credential_in_readback")
         create_record(
             self.root / f"{self.sequence:05d}.json",
             {
@@ -67,30 +87,6 @@ class PublicReads:
         if status != 200:
             return {"unavailable_http_status": status}
         return value
-
-
-def product_readbacks(reads, product_run):
-    rows = []
-    for path in sorted((product_run / "run/attempts").glob("*/capture.json")):
-        observation = json.loads(path.read_text())["payload"]["observation"]
-        scope = observation.get("source_scope")
-        if scope is None:
-            continue
-        subject, character = (
-            str(UUID(scope["subject"])),
-            str(UUID(scope["character_root"])),
-        )
-        route = f"/api/v3/memory/subjects/{subject}/characters/{character}"
-        row = {"attempt": path.parent.name}
-        for name in ("source_conversation_id", "probe_conversation_id"):
-            identity = str(UUID(observation[name]))
-            row[name] = reads.get(
-                "api", f"/api/v3/evaluation-sessions/{identity}/state?message_limit=200"
-            )
-        row["deliveries"] = reads.get("api", route + "/deliveries?limit=100&offset=0")
-        row["operations"] = reads.get("api", route + "/operations?limit=100&offset=0")
-        rows.append(row)
-    return rows
 
 
 def native_pending(reads, banks):

@@ -72,7 +72,18 @@ def test_failed_dump_keeps_partial_archive_and_private_diagnostics(
     assert diagnostic.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("fault", [None, "native_dump", "closeout"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "native_dump",
+        "closeout",
+        "browser_only",
+        "foreign_browser",
+        "multi_root",
+        "foreign_root",
+    ],
+)
 def test_two_store_backup_has_no_writers_and_always_closes_owned_resources(
     tmp_path, monkeypatch, fault
 ):
@@ -93,7 +104,12 @@ def test_two_store_backup_has_no_writers_and_always_closes_owned_resources(
     product_run = root / "evidence/run"
     create_record(
         product_run / "invocation.json",
-        {"source": {"source_revision": lease.source_revision}},
+        {
+            "source": {
+                "source_revision": lease.source_revision,
+                "activation_id": lease.activation_id,
+            }
+        },
     )
     environment = tmp_path / "private.env"
     environment.write_text(
@@ -166,7 +182,6 @@ def test_two_store_backup_has_no_writers_and_always_closes_owned_resources(
     monkeypatch.setattr(backup, "DockerOperations", Docker)
     monkeypatch.setattr(backup, "healthy_lease", lambda *args: None)
     monkeypatch.setattr(backup, "require_configuration", lambda *args: None)
-    monkeypatch.setattr(backup, "product_readbacks", lambda *args: [])
     monkeypatch.setattr(
         backup, "sql", lambda *args: "[]" if "bank_id" in args[-1] else "20261019_0010"
     )
@@ -183,7 +198,60 @@ def test_two_store_backup_has_no_writers_and_always_closes_owned_resources(
     monkeypatch.setattr(backup, "dump_database", dump)
     monkeypatch.setattr(backup.time, "sleep", lambda seconds: None)
     output = root / "evidence/paired-01"
-    if fault:
+    browser_file = None
+    extra = ()
+    if fault == "multi_root":
+        extra = (root / "evidence/variant",)
+        create_record(
+            extra[0] / "invocation.json",
+            {
+                "source": {
+                    "source_revision": lease.source_revision,
+                    "activation_id": lease.activation_id,
+                },
+                "arm": "variant",
+            },
+        )
+    if fault == "foreign_root":
+        with pytest.raises(ValueError, match="input_not_owned"):
+            backup.run_backup(
+                root,
+                environment,
+                output,
+                controller_revision="b" * 40,
+                product_runs=(product_run, tmp_path),
+            )
+        assert (root / "closed.json").exists()
+        assert all(row["state"] == "exited" for row in rows)
+        return
+    if fault in {"browser_only", "foreign_browser"}:
+        product_run = None
+        browser_file = root / "evidence/browser-runs.json"
+        create_record(
+            browser_file,
+            {
+                "source_revision": lease.source_revision,
+                "activation_id": (
+                    str(uuid4()) if fault == "foreign_browser" else lease.activation_id
+                ),
+                "runs": [],
+            },
+        )
+    if fault == "foreign_browser":
+        with pytest.raises(ValueError, match="source_or_activation_mismatch"):
+            backup.run_backup(
+                root,
+                environment,
+                output,
+                controller_revision="b" * 40,
+                browser_runs=browser_file,
+            )
+        assert (root / "closed.json").exists()
+        assert (output / "failure.json").exists()
+        assert not (output / "paired-backup.json").exists()
+        assert all(row["state"] == "exited" for row in rows)
+        return
+    if fault in {"native_dump", "closeout"}:
         with pytest.raises(RuntimeError):
             backup.run_backup(
                 root,
@@ -199,7 +267,25 @@ def test_two_store_backup_has_no_writers_and_always_closes_owned_resources(
             output,
             controller_revision="b" * 40,
             product_run=product_run,
+            product_runs=extra,
+            browser_runs=browser_file,
         )
+        if fault == "multi_root":
+            report = json.loads((output / "product-readbacks.json").read_text())
+            assert [item["product_root"] for item in report["product_runs"]] == [
+                "variant",
+                "run",
+            ]
+            assert all(
+                item["issues"] == ["run_not_prepared"]
+                for item in report["product_runs"]
+            )
+            assert not report["readbacks_complete"]
+        if fault == "browser_only":
+            report = json.loads((output / "product-readbacks.json").read_text())
+            assert report["product_runs"] == []
+            assert report["browser_inventory_empty"]
+            assert not report["readbacks_complete"]
     assert events[:6] == [
         ("stop", name)
         for name in (

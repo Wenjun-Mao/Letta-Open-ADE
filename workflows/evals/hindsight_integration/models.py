@@ -92,6 +92,15 @@ class RuntimeBinding(Record):
     embedding_identity_sha256: Digest
 
 
+class AssessmentArm(Record):
+    role: Literal["original", "variant"]
+    persona_key: Text
+    source: dict[str, str]
+    environment_sha256: Digest
+    baseline_report_sha256: Digest | None = None
+    manager_binding_sha256: Digest | None = None
+
+
 class Run(Record):
     schema_version: Literal[1] = 1
     run_id: Identifier
@@ -104,6 +113,9 @@ class Run(Record):
     repeats: Annotated[int, Field(ge=1, le=100)]
     runtime: RuntimeBinding
     cases: Annotated[list[Case], Field(min_length=1)]
+    assessment_arm: AssessmentArm | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def consistent_run(self) -> Run:

@@ -195,6 +195,12 @@ python3 -m workflows.evals.hindsight_integration.paired_backup \
   --controller-revision "$CONTROLLER_REVISION"
 ```
 
+Repeat `--product-run` once per invocation, including interrupted runs. For
+Studio, also pass `--browser-runs "$INTEGRATION_ACTIVATION/evidence/browser-runs.json"`
+with the merged [browser inventory](browser/README.md); no product invocation
+is needed for a browser-only checkpoint. Inspect `product-readbacks.json` for
+incomplete reads even if both archives were written.
+
 Run from the clean staged directory named by `CONTROLLER_REVISION`. Its product
 lease/image revision may be older and remains separately recorded; never relabel
 that image. Partial failures close only owned resources and preserve artifacts.
@@ -363,10 +369,13 @@ Hindsight use different volumes and database authorities. Never substitute an
 incumbent database or import historical state. API/worker share a fresh explicit
 workspace; worker calls traverse the normally transparent workflow fault proxy.
 ADE web/API bind to loopback 18020/18021, and private fault control to 18890.
-Use only activation-owned tunnels. The browser server uses the operator key.
+Use only activation-owned tunnels. The web server holds the isolated admin
+binding for authoring (ADR 0082). The product runner has no admin credential.
 The full Compose resource sum reserves at least one of this host's four CPUs.
 
-The runner admits only the predeclared three cases times two repeats. Each slot
+Without an explicit arm, the runner admits only the predeclared three cases
+times two repeats. See [live Mandarin comparison](mandarin-choice-live.md) for
+the separate locked selection. Each slot
 creates a new subject/character relationship and two same-version conversations.
 It validates the actual returned version/prompt/persona/model bindings before
 any Character request; mismatches are failed slots, not alternate inputs.

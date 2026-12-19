@@ -8,11 +8,11 @@ from uuid import uuid4
 
 import httpx
 
-from .casebook import actor_material
+from .casebook import ORIGINAL_PERSONA, actor_material
 from .live_artifacts import reference
 from .live_capture_contracts import ProductReadbacks, ProductSlotManifest
-from .live_provenance import write_product_manifest
-from .live_readbacks import validate_session_bindings
+from .live_provenance import validate_arm_turn, write_product_manifest
+from .live_readbacks import session_identities, validate_session_bindings
 from .models import Observation, RequestSnapshot, Scope
 from .product_turns import send_turn
 from .product_views import (
@@ -26,7 +26,8 @@ from .product_views import (
 )
 from .public_http import PublicRecordingTransport, get_json, post_json
 from .records import digest, seal, write_new
-from .runs import record_capture
+from .runs import case_for, load_run, record_capture
+from .wire_capture import require
 
 
 def safe_failure(exc):
@@ -57,7 +58,20 @@ async def run_product_slot(
     router_key: str,
     timeout: int = 1200,
     transport_factory=PublicRecordingTransport,
+    known_sessions: set[tuple[str, str]] | None = None,
+    before_turn=None,
 ):
+    run, _ = load_run(path.parent.parent)
+    arm = run.assessment_arm
+    if arm:
+        require(
+            run.runtime == runtime
+            and arm.source == source
+            and case_for(run, case.case_id) == case
+            and known_sessions is not None
+            and before_turn is not None,
+            "unbound_live_assessment_slot",
+        )
     actor = actor_material(case)
     write_new(path / "actor.json", actor)
     observation = Observation(
@@ -99,7 +113,7 @@ async def run_product_slot(
                     "model_key": runtime.character_route,
                     "compaction_model_key": runtime.character_route,
                     "prompt_key": "chat_v20261019",
-                    "persona_key": "chat_linxiaotang",
+                    "persona_key": arm.persona_key if arm else ORIGINAL_PERSONA,
                     "tool_names": ["search_memory"],
                 },
             )
@@ -128,7 +142,15 @@ async def run_product_slot(
                 source_conversation_id=observation.source_conversation_id,
                 probe_conversation_id=observation.probe_conversation_id,
                 runtime=runtime,
+                persona_key=arm.persona_key if arm else None,
             )
+            if arm:
+                identities = session_identities(source_session, probe_session)
+                require(
+                    identities.isdisjoint(known_sessions),
+                    "assessment_session_identity_reused",
+                )
+                known_sessions.update(identities)
             initial = await fresh_readbacks(api, source_session, probe_session)
             observation.fresh_state_receipt = {
                 "source_empty_before_setup": True,
@@ -144,7 +166,9 @@ async def run_product_slot(
                 },
             }
             for index, seed in enumerate(actor["history"], 1):
-                ref, _, _ = await send_turn(
+                if arm:
+                    before_turn()
+                ref, setup_bundle, setup_result = await send_turn(
                     api,
                     router,
                     session=source_session,
@@ -157,6 +181,10 @@ async def run_product_slot(
                     deadline=deadline,
                 )
                 collections.append(ref)
+                if arm:
+                    validate_arm_turn(
+                        setup_bundle, setup_result, source_session, runtime
+                    )
             source_state = await saved_state(api, observation.source_conversation_id)
             observation.source_messages = original_sources(source_state, case, scope)
             observation.source_scope = observation.target_scope = scoped(scope)
@@ -190,6 +218,8 @@ async def run_product_slot(
             observation.delivery_receipts = deliveries["items"]
             observation.memory_snapshot = readbacks.model_dump(mode="json")
             observation.stage = "capture"
+            if arm:
+                before_turn()
             ref, bundle, result = await send_turn(
                 api,
                 router,
@@ -203,6 +233,8 @@ async def run_product_slot(
                 deadline=deadline,
             )
             collections.append(ref)
+            if arm:
+                validate_arm_turn(bundle, result, probe_session, runtime)
             lookups = [
                 record["value"]
                 for attempt in bundle["export"]["observations"]
