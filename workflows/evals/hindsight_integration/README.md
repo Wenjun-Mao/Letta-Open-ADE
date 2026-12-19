@@ -13,6 +13,15 @@ Authority: [PC-02/03/11/12/14](../../../docs/product-contract.md), the
 and [ADR 0069](../../../docs/adr/0069-offline-character-assessment-kit.md).
 This workflow owns evidence artifacts, not product APIs or semantic policy.
 
+## Studio Retry and Mandarin Live Follow-up
+
+The [19 December findings](../../../docs/findings/agent-studio-retry-and-mandarin-contrasts-2026-12-19.md)
+cover the [real browser journeys](browser/README.md) and the separate
+[live Mandarin comparison](mandarin-choice-live.md). All four Retry
+journeys passed. Neither Xiaotang version stopped at the decision in any
+of four eligible replies. The default is unchanged. Both candidates are
+closed. The scripted rehearsal below is still offline only.
+
 ## Stage-1 Mechanical Delivery
 
 2026-10-19: under the user's M0-M6/A1-A6 approval, the fresh-workspace Hindsight

@@ -1,5 +1,11 @@
 # Mandarin choice contrast evaluator note
 
+Historical scripted calibration. The [19 December PC-12 clarification](../../../docs/product-contract.md#character-specification-and-assessment)
+supersedes the first example's judgment for an exhausted user who delegates
+the choice: stop at the decision itself. The extra reassurance below goes
+beyond that request. The original fixture and scores remain unchanged; use
+the [live comparison](mandarin-choice-live.md) for the newer distinction.
+
 [PC-12](../../../docs/product-contract.md#character-specification-and-assessment)
 asks how the remembered preference serves the current request. The two shop
 prompts share the exact opening and differ only in who chooses. The landlord
